@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#171717">
+<title>Glowbook · Lector de productos</title>
+<style>
+:root{color-scheme:dark;--bg:#111;--panel:#1d1d1d;--line:#343434;--muted:#aaa;--accent:#d7efc5}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#f5f5f5;font:16px system-ui,-apple-system,sans-serif}
+main{max-width:620px;margin:auto;padding:22px 16px 40px}h1{font-size:25px;margin:0 0 5px}p{color:var(--muted);margin:5px 0 18px;font-size:14px}
+section{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:16px;margin:14px 0}
+button,.filebtn{border:0;border-radius:11px;padding:12px 15px;background:var(--accent);color:#172014;font-weight:650;font-size:15px;cursor:pointer}
+button.secondary,.filebtn.secondary{background:#333;color:#fff;border:1px solid #484848}
+button:disabled{opacity:.45}input,select{width:100%;padding:12px;border-radius:10px;border:1px solid #444;background:#121212;color:white;font:inherit;margin:5px 0 12px}
+label{font-size:13px;color:#ccc;display:block;margin-top:8px}
+.row{display:flex;gap:9px;flex-wrap:wrap}.row>*{flex:1}
+#video{width:100%;border-radius:12px;background:#080808;max-height:310px;object-fit:cover}
+#status{font-size:13px;color:var(--accent);min-height:20px;margin-top:9px}
+#productImage{width:100%;max-height:190px;object-fit:contain;border-radius:10px;background:#111;display:none;margin:8px 0}
+.item{display:flex;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}.item:last-child{border:0}
+.thumb{width:54px;height:54px;object-fit:cover;border-radius:8px;background:#333}.item small{display:block;color:var(--muted)}
+.actions{display:flex;gap:8px;flex-wrap:wrap}.actions button{flex:1;min-width:100px}
+.note{font-size:12px;color:var(--muted);line-height:1.5}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Glowbook</h1><p>Lector de códigos · inventario personal</p></header>
+
+<section>
+  <h2 style="font-size:18px;margin:0 0 10px">1. Escanear producto</h2>
+  <video id="video" playsinline muted></video>
+  <div class="row" style="margin-top:10px">
+    <button id="start">Abrir cámara</button>
+    <button id="stop" class="secondary" disabled>Detener</button>
+  </div>
+  <label for="barcode">Código de barras</label>
+  <div class="row"><input id="barcode" inputmode="numeric" placeholder="Escanea o escribe el EAN/UPC"><button id="lookup" style="flex:0 0 auto">Buscar</button></div>
+  <div id="status" role="status">La cámara requiere permiso y una conexión HTTPS.</div>
+</section>
+
+<section>
+  <h2 style="font-size:18px;margin:0 0 10px">2. Revisar y registrar</h2>
+  <img id="productImage" alt="Imagen del producto">
+  <label>Nombre *</label><input id="name" placeholder="Nombre del producto">
+  <label>Marca</label><input id="brand" placeholder="Marca">
+  <label>Categoría</label><input id="category" placeholder="Ej. cuidado facial">
+  <label>Fotografía propia (opcional)</label><input id="photo" type="file" accept="image/*" capture="environment">
+  <div class="row">
+    <div><label>Caducidad</label><input id="expiration" type="date"></div>
+    <div><label>PAO (meses)</label><input id="pao" type="number" min="0" placeholder="12"></div>
+  </div>
+  <div class="row">
+    <div><label>Fecha de apertura</label><input id="opened" type="date"></div>
+    <div><label>Fecha de terminado</label><input id="finished" type="date"></div>
+  </div>
+  <button id="save" style="width:100%">Guardar producto</button>
+  <p class="note" style="margin:10px 0 0">La información encontrada en Open Beauty Facts es una sugerencia: puedes corregirla antes de guardar. Los campos vacíos no se completan por suposición.</p>
+</section>
+
+<section>
+  <div class="row" style="align-items:center"><h2 style="font-size:18px;margin:0">3. Mi inventario</h2><strong id="count" style="text-align:right">0 productos</strong></div>
+  <div id="inventory" class="note" style="margin-top:10px">Aún no hay productos registrados.</div>
+</section>
+
+<section>
+  <h2 style="font-size:18px;margin:0 0 10px">4. Exportar respaldo</h2>
+  <div class="actions">
+    <button id="json">JSON + fotos</button>
+    <button id="csv" class="secondary">CSV</button>
+    <button id="xlsx" class="secondary">Excel (.xlsx)</button>
+  </div>
+  <p class="note">Los registros se guardan en este navegador. JSON incluye las fotografías propias como datos; CSV y Excel incluyen los datos de texto, no las imágenes.</p>
+</section>
+<p class="note">Identificación: Open Beauty Facts. El escaneo y la consulta requieren que el navegador permita usar la cámara y/o internet. No se crea una cuenta ni se usa un servidor propio.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const KEY='glowbook_products_v1';
+let records=JSON.parse(localStorage.getItem(KEY)||'[]'), stream=null, detector=null, scanning=false, currentPhoto='';
+const today=()=>new Date().toISOString().slice(0,10);
+function say(t){$('status').textContent=t}
+function clean(s){return (s||'').trim()}
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(records));render()}catch(e){say('No se pudo guardar: el almacenamiento del navegador está lleno. Exporta JSON y reduce el tamaño de las fotos.');}}
+function render(){
+ $('count').textContent=records.length+' producto'+(records.length===1?'':'s');
+ $('inventory').innerHTML=records.length?records.slice().reverse().map((p,i)=>`<div class="item">${p.photo?`<img class="thumb" src="${p.photo}">`:'<div class="thumb"></div>'}<div style="flex:1;min-width:0"><b>${esc(p.name||'Sin nombre')}</b><small>${esc(p.brand||'Sin marca')} · ${esc(p.barcode)}</small></div><button class="secondary" data-del="${records.length-1-i}" style="padding:8px 10px">Eliminar</button></div>`).join(''):'Aún no hay productos registrados.';
+}
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+$('inventory').addEventListener('click',e=>{const b=e.target.closest('[data-del]');if(b&&confirm('¿Eliminar este producto?')){records.splice(+b.dataset.del,1);persist()}});
+async function start(){
+ if(!('BarcodeDetector'in window)){say('Este navegador no ofrece BarcodeDetector. Puedes escribir el código manualmente y pulsar Buscar.');return}
+ try{
+  detector=new BarcodeDetector({formats:['ean_13','ean_8','upc_a','upc_e']});
+  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+  $('video').srcObject=stream;await $('video').play();scanning=true;$('start').disabled=true;$('stop').disabled=false;say('Cámara activa. Coloca el código dentro del encuadre.');scanLoop();
+ }catch(e){say('No se pudo abrir la cámara. Revisa el permiso del navegador y que la página use HTTPS.')}
+}
+async function scanLoop(){
+ if(!scanning)return;
+ try{const codes=await detector.detect($('video'));if(codes.length&&codes[0].rawValue){$('barcode').value=codes[0].rawValue;stop();await lookup();return}}catch(e){}
+ requestAnimationFrame(scanLoop);
+}
+function stop(){scanning=false;if(stream)stream.getTracks().forEach(t=>t.stop());stream=null;$('video').srcObject=null;$('start').disabled=false;$('stop').disabled=true}
+$('start').onclick=start;$('stop').onclick=stop;
+async function lookup(){
+ const code=clean($('barcode').value);if(!code){say('Escribe o escanea un código primero.');return}
+ say('Buscando en Open Beauty Facts…');
+ try{
+  const r=await fetch(`https://world.openbeautyfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=code,product_name,product_name_es,brands,categories,image_front_url`);
+  if(!r.ok)throw Error('HTTP '+r.status);
+  const data=await r.json();
+  if(data.status!==1||!data.product){say('No se encontró el producto. Puedes registrarlo manualmente.');return}
+  const p=data.product;
+  $('name').value=p.product_name_es||p.product_name||'';
+  $('brand').value=p.brands||'';
+  $('category').value=p.categories||'';
+  if(p.image_front_url){$('productImage').src=p.image_front_url;$('productImage').style.display='block';}
+  say('Producto encontrado. Revisa los datos antes de guardarlo.');
+ }catch(e){say('No fue posible consultar Open Beauty Facts. Revisa tu conexión o registra el producto manualmente.')}
+}
+$('lookup').onclick=lookup;
+$('photo').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ if(f.size>5*1024*1024){say('La foto supera 5 MB. Elige una imagen más pequeña.');e.target.value='';return}
+ currentPhoto=await new Promise((resolve,reject)=>{const rd=new FileReader();rd.onload=()=>resolve(rd.result);rd.onerror=reject;rd.readAsDataURL(f)});
+ $('productImage').src=currentPhoto;$('productImage').style.display='block';
+};
+$('save').onclick=()=>{
+ const barcode=clean($('barcode').value),name=clean($('name').value);
+ if(!barcode||!name){say('El código y el nombre son obligatorios.');return}
+ if(records.some(p=>p.barcode===barcode)){say('Ese código ya está registrado.');return}
+ records.push({barcode,name,brand:clean($('brand').value),category:clean($('category').value),photo:currentPhoto,expirationDate:$('expiration').value,openedAt:$('opened').value,finishedAt:$('finished').value,paoMonths:$('pao').value?Number($('pao').value):null,createdAt:new Date().toISOString(),source:'Open Beauty Facts / manual'});
+ persist();
+ ['barcode','name','brand','category','expiration','opened','finished','pao','photo'].forEach(id=>$(id).value='');
+ currentPhoto='';$('productImage').removeAttribute('src');$('productImage').style.display='none';say('Producto guardado en este navegador.');
+};
+function download(blob,name){const a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+$('json').onclick=()=>download(new Blob([JSON.stringify({app:'Glowbook',version:1,exportedAt:new Date().toISOString(),products:records},null,2)],{type:'application/json'}),'glowbook-respaldo.json');
+$('csv').onclick=()=>{
+ const cols=['barcode','name','brand','category','expirationDate','openedAt','finishedAt','paoMonths','createdAt'];
+ const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';
+ const csv=[cols.join(','),...records.map(p=>cols.map(k=>q(p[k])).join(','))].join('\r\n');
+ download(new Blob(['\ufeff'+csv],{type:'text/csv;charset=utf-8'}),'glowbook-productos.csv');
+};
+$('xlsx').onclick=()=>{
+ if(!window.XLSX){say('No se cargó el módulo Excel. Revisa internet e inténtalo de nuevo.');return}
+ const rows=records.map(({photo,...p})=>p);
+ const ws=XLSX.utils.json_to_sheet(rows),wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Productos');XLSX.writeFile(wb,'glowbook-productos.xlsx');
+};
+render();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+</body></html>
