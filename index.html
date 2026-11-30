@@ -71,18 +71,28 @@ label{font-size:13px;color:#ccc;display:block;margin-top:8px}
     <button id="csv" class="secondary">CSV</button>
     <button id="xlsx" class="secondary">Excel (.xlsx)</button>
   </div>
-  <p class="note">Los registros se guardan en este navegador. JSON incluye las fotografías propias como datos; CSV y Excel incluyen los datos de texto, no las imágenes.</p>
+  <p class="note">Los registros y fotografías se guardan en IndexedDB del navegador. JSON incluye las fotografías propias; CSV y Excel incluyen los datos de texto, no las imágenes.</p>
 </section>
-<p class="note">Identificación: Open Beauty Facts. El escaneo y la consulta requieren que el navegador permita usar la cámara y/o internet. No se crea una cuenta ni se usa un servidor propio.</p>
+<p class="note">Identificación: Open Beauty Facts. El escaneo y la consulta requieren que el navegador permita usar la cámara y/o internet. No se crea una cuenta ni se usa un servidor propio. Las fotos nuevas se optimizan automáticamente para ahorrar espacio.</p>
 </main>
 <script>
 const $=id=>document.getElementById(id);
 const KEY='glowbook_products_v1';
-let records=JSON.parse(localStorage.getItem(KEY)||'[]'), stream=null, detector=null, scanning=false, currentPhoto='';
-const today=()=>new Date().toISOString().slice(0,10);
+let records=[], stream=null, detector=null, scanning=false, currentPhoto='', db=null, storageReady=false;
 function say(t){$('status').textContent=t}
 function clean(s){return (s||'').trim()}
-function persist(){try{localStorage.setItem(KEY,JSON.stringify(records));render()}catch(e){say('No se pudo guardar: el almacenamiento del navegador está lleno. Exporta JSON y reduce el tamaño de las fotos.');}}
+function openDB(){return new Promise((resolve,reject)=>{const req=indexedDB.open('GlowbookDB',1);req.onupgradeneeded=()=>req.result.createObjectStore('data',{keyPath:'id'});req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})}
+function dbGet(){return new Promise((resolve,reject)=>{const req=db.transaction('data','readonly').objectStore('data').get('inventory');req.onsuccess=()=>resolve(req.result?.records||null);req.onerror=()=>reject(req.error)})}
+function dbPut(){return new Promise((resolve,reject)=>{const tx=db.transaction('data','readwrite');tx.objectStore('data').put({id:'inventory',records});tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)})}
+async function persist(){try{await dbPut();render();say('Cambios guardados en el almacenamiento del dispositivo.')}catch(e){say('No se pudo guardar. Revisa el espacio disponible del dispositivo y exporta un respaldo.') }}
+async function initStorage(){
+ try{db=await openDB();const saved=await dbGet();
+  if(saved!==null){records=saved}
+  else{try{records=JSON.parse(localStorage.getItem(KEY)||'[]')}catch(e){records=[]}await dbPut();localStorage.removeItem(KEY)}
+  storageReady=true;render();say('Inventario cargado. Almacenamiento ampliado activado.');
+  if(navigator.storage?.persist)navigator.storage.persist().catch(()=>{});
+ }catch(e){say('No se pudo inicializar el almacenamiento del dispositivo. No agregues productos hasta recargar la página.');}
+}
 function render(){
  $('count').textContent=records.length+' producto'+(records.length===1?'':'s');
  $('inventory').innerHTML=records.length?records.slice().reverse().map((p,i)=>`<div class="item">${p.photo?`<img class="thumb" src="${p.photo}">`:'<div class="thumb"></div>'}<div style="flex:1;min-width:0"><b>${esc(p.name||'Sin nombre')}</b><small>${esc(p.brand||'Sin marca')} · ${esc(p.barcode)}${p.expirationDate?' · Caduca: '+esc(p.expirationDate):' · Sin caducidad registrada'}</small></div><button class="secondary" data-del="${records.length-1-i}" style="padding:8px 10px">Eliminar</button></div>`).join(''):'Aún no hay productos registrados.';
@@ -124,14 +134,15 @@ $('lookup').onclick=lookup;
 $('photo').onchange=async e=>{
  const f=e.target.files[0];if(!f)return;
  if(f.size>5*1024*1024){say('La foto supera 5 MB. Elige una imagen más pequeña.');e.target.value='';return}
- currentPhoto=await new Promise((resolve,reject)=>{const rd=new FileReader();rd.onload=()=>resolve(rd.result);rd.onerror=reject;rd.readAsDataURL(f)});
+ currentPhoto=await new Promise((resolve,reject)=>{const rd=new FileReader();rd.onload=()=>{const img=new Image();img.onload=()=>{const scale=Math.min(1,1280/Math.max(img.width,img.height)),canvas=document.createElement('canvas');canvas.width=Math.round(img.width*scale);canvas.height=Math.round(img.height*scale);canvas.getContext('2d').drawImage(img,0,0,canvas.width,canvas.height);resolve(canvas.toDataURL('image/jpeg',0.78))};img.onerror=reject;img.src=rd.result};rd.onerror=reject;rd.readAsDataURL(f)});
  $('productImage').src=currentPhoto;$('productImage').style.display='block';
 };
-$('save').onclick=()=>{
+$('save').onclick=async()=>{
+ if(!storageReady){say('El almacenamiento todavía se está preparando. Espera un momento.');return}
  const barcode=clean($('barcode').value),name=clean($('name').value);
  if(!barcode||!name){say('El código y el nombre son obligatorios.');return}
  records.push({barcode,name,brand:clean($('brand').value),category:clean($('category').value),photo:currentPhoto,expirationDate:$('expiration').value,openedAt:$('opened').value,finishedAt:$('finished').value,paoMonths:$('pao').value?Number($('pao').value):null,createdAt:new Date().toISOString(),source:'Open Beauty Facts / manual'});
- persist();
+ await persist();
  ['barcode','name','brand','category','expiration','opened','finished','pao','photo'].forEach(id=>$(id).value='');
  currentPhoto='';$('productImage').removeAttribute('src');$('productImage').style.display='none';say('Registro guardado. Puedes volver a escanear el mismo código para agregar otro lote o unidad.');
 };
@@ -149,6 +160,7 @@ $('xlsx').onclick=()=>{
  const ws=XLSX.utils.json_to_sheet(rows),wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Productos');XLSX.writeFile(wb,'glowbook-productos.xlsx');
 };
 render();
+initStorage();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 </body></html>
